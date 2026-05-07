@@ -1,9 +1,76 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ClipboardPlus, PackagePlus, Pill, Plus, RefreshCcw, Send, Trash2 } from 'lucide-react';
+import { ClipboardPlus, Download, PackagePlus, Pill, Plus, RefreshCcw, Send, Trash2 } from 'lucide-react';
+import Grainient from './Grainient';
 import './styles.css';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080';
+
+const pdfSafe = (value) => String(value ?? '')
+  .replace(/[^\x20-\x7E\n]/g, ' ')
+  .replace(/\\/g, '\\\\')
+  .replace(/\(/g, '\\(')
+  .replace(/\)/g, '\\)');
+
+const wrapPdfLine = (line, width = 82) => {
+  const words = String(line).split(/\s+/);
+  const lines = [];
+  let current = '';
+
+  words.forEach((word) => {
+    const next = current ? `${current} ${word}` : word;
+    if (next.length > width && current) {
+      lines.push(current);
+      current = word;
+    } else {
+      current = next;
+    }
+  });
+
+  if (current) lines.push(current);
+  return lines.length ? lines : [''];
+};
+
+const createPrescriptionPdf = (lines) => {
+  const pageLines = lines.flatMap((line) => wrapPdfLine(line)).slice(0, 39);
+  const textStream = [
+    'BT',
+    '/F1 16 Tf',
+    '50 790 Td',
+    '20 TL',
+    '(Digital Prescription Desk) Tj',
+    'T*',
+    '/F1 10 Tf',
+    '14 TL',
+    ...pageLines.map((line) => `(${pdfSafe(line)}) Tj\nT*`),
+    'ET',
+  ].join('\n');
+
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${textStream.length} >>\nstream\n${textStream}\nendstream`,
+  ];
+
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  objects.forEach((object, index) => {
+    offsets.push(pdf.length);
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+
+  const xrefOffset = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n`;
+  pdf += '0000000000 65535 f \n';
+  offsets.slice(1).forEach((offset) => {
+    pdf += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  });
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+
+  return new Blob([pdf], { type: 'application/pdf' });
+};
 
 const emptyItem = () => ({
   medicineName: 'Paracetamol',
@@ -164,26 +231,82 @@ function App() {
     }));
   }
 
+  function downloadPrescriptionPdf() {
+    const lines = [
+      '',
+      `Prescription ID: ${form.prescriptionId}`,
+      `Doctor: ${form.doctorName} (${form.doctorId})`,
+      `Specialization: ${form.specialization}`,
+      `Patient: ${form.patientName} (${form.patientId})`,
+      `Age: ${form.patientAge}`,
+      '',
+      'Medicines',
+      ...form.items.map((item, index) => (
+        `${index + 1}. ${item.medicineName} | ${item.dosage} | Qty: ${item.quantity}`
+      )),
+      '',
+      'Processed Summary',
+      ...summary.split('\n'),
+    ];
+    const blob = createPrescriptionPdf(lines);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `prescription-${form.prescriptionId || 'summary'}.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <main className="app">
-      <header className="topbar">
-        <div>
-          <p className="eyebrow">Hospital Pharmacy</p>
-          <h1>Digital Prescription Desk</h1>
-        </div>
-        <div className="metrics">
-          <div>
-            <span>{medicines.length}</span>
-            <small>Medicines</small>
-          </div>
-          <div>
-            <span>{totalStock}</span>
-            <small>Total Stock</small>
-          </div>
-        </div>
-      </header>
+      <div className="grainient-bg" aria-hidden="true">
+        <Grainient
+          color1="#FF9FFC"
+          color2="#5227FF"
+          color3="#B497CF"
+          timeSpeed={0.25}
+          colorBalance={0}
+          warpStrength={1}
+          warpFrequency={5}
+          warpSpeed={2}
+          warpAmplitude={50}
+          blendAngle={0}
+          blendSoftness={0.05}
+          rotationAmount={500}
+          noiseScale={2}
+          grainAmount={0.1}
+          grainScale={2}
+          grainAnimated={false}
+          contrast={1.5}
+          gamma={1}
+          saturation={1}
+          centerX={0}
+          centerY={0}
+          zoom={0.9}
+        />
+      </div>
 
-      <section className={`notice ${status.type}`}>
+      <div className="app-shell">
+        <header className="topbar">
+          <div>
+            <p className="eyebrow">Hospital Pharmacy</p>
+            <h1>Digital Prescription Desk</h1>
+          </div>
+          <div className="metrics">
+            <div>
+              <span>{medicines.length}</span>
+              <small>Medicines</small>
+            </div>
+            <div>
+              <span>{totalStock}</span>
+              <small>Total Stock</small>
+            </div>
+          </div>
+        </header>
+
+        <section className={`notice ${status.type}`}>
         <ClipboardPlus size={18} />
         <span>{status.text}</span>
       </section>
@@ -199,37 +322,67 @@ function App() {
             <div className="grid two">
               <label>
                 Prescription ID
-                <input value={form.prescriptionId} onChange={(event) => updateField('prescriptionId', event.target.value)} />
+                <input
+                  value={form.prescriptionId}
+                  onChange={(event) => updateField('prescriptionId', event.target.value)}
+                  placeholder="RX-214"
+                />
               </label>
               <label>
                 Specialization
-                <input value={form.specialization} onChange={(event) => updateField('specialization', event.target.value)} />
+                <input
+                  value={form.specialization}
+                  onChange={(event) => updateField('specialization', event.target.value)}
+                  placeholder="General Medicine"
+                />
               </label>
             </div>
 
             <div className="grid two">
               <label>
                 Doctor Name
-                <input value={form.doctorName} onChange={(event) => updateField('doctorName', event.target.value)} />
+                <input
+                  value={form.doctorName}
+                  onChange={(event) => updateField('doctorName', event.target.value)}
+                  placeholder="Dr. Meera Rao"
+                />
               </label>
               <label>
                 Doctor ID
-                <input value={form.doctorId} onChange={(event) => updateField('doctorId', event.target.value)} />
+                <input
+                  value={form.doctorId}
+                  onChange={(event) => updateField('doctorId', event.target.value)}
+                  placeholder="D-501"
+                />
               </label>
             </div>
 
             <div className="grid three">
               <label>
                 Patient Name
-                <input value={form.patientName} onChange={(event) => updateField('patientName', event.target.value)} />
+                <input
+                  value={form.patientName}
+                  onChange={(event) => updateField('patientName', event.target.value)}
+                  placeholder="Rahul Verma"
+                />
               </label>
               <label>
                 Patient ID
-                <input value={form.patientId} onChange={(event) => updateField('patientId', event.target.value)} />
+                <input
+                  value={form.patientId}
+                  onChange={(event) => updateField('patientId', event.target.value)}
+                  placeholder="P-1001"
+                />
               </label>
               <label>
                 Age
-                <input type="number" min="1" value={form.patientAge} onChange={(event) => updateField('patientAge', event.target.value)} />
+                <input
+                  type="number"
+                  min="1"
+                  value={form.patientAge}
+                  onChange={(event) => updateField('patientAge', event.target.value)}
+                  placeholder="32"
+                />
               </label>
             </div>
 
@@ -248,11 +401,21 @@ function App() {
                   </label>
                   <label>
                     Dosage
-                    <input value={item.dosage} onChange={(event) => updateItem(index, 'dosage', event.target.value)} />
+                    <input
+                      value={item.dosage}
+                      onChange={(event) => updateItem(index, 'dosage', event.target.value)}
+                      placeholder="1 tablet after food"
+                    />
                   </label>
                   <label>
                     Qty
-                    <input type="number" min="1" value={item.quantity} onChange={(event) => updateItem(index, 'quantity', event.target.value)} />
+                    <input
+                      type="number"
+                      min="1"
+                      value={item.quantity}
+                      onChange={(event) => updateItem(index, 'quantity', event.target.value)}
+                      placeholder="1"
+                    />
                   </label>
                   <button type="button" className="icon-button danger" onClick={() => removeItem(index)} aria-label="Remove medicine">
                     <Trash2 size={18} />
@@ -348,6 +511,7 @@ function App() {
                   step="0.01"
                   value={medicineForm.price}
                   onChange={(event) => updateMedicineField('price', event.target.value)}
+                  placeholder="25.00"
                 />
               </label>
               <label>
@@ -357,6 +521,7 @@ function App() {
                   min="0"
                   value={medicineForm.stockQuantity}
                   onChange={(event) => updateMedicineField('stockQuantity', event.target.value)}
+                  placeholder="50"
                 />
               </label>
               <button type="submit" className="primary">
@@ -370,10 +535,17 @@ function App() {
 
       {summary && (
         <section className="summary">
-          <h2>Printable Summary</h2>
+          <div className="summary-header">
+            <h2>Printable Summary</h2>
+            <button type="button" className="primary" onClick={downloadPrescriptionPdf}>
+              <Download size={18} />
+              Download PDF
+            </button>
+          </div>
           <pre>{summary}</pre>
         </section>
       )}
+      </div>
     </main>
   );
 }
